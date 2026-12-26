@@ -20,6 +20,107 @@ component SegmentedMeter inherits Rectangle {
     }
 }
 
+export component VideoWindow inherits Window {
+    title: "ViewPort — 采集画面";
+    preferred-width: 1280px;
+    preferred-height: 720px;
+    min-width: 480px;
+    min-height: 270px;
+    background: #050607;
+
+    in-out property <image> frame;
+    in-out property <bool> has-frame: false;
+    in-out property <bool> no-signal: false;
+    in-out property <string> channel-label: "CH1";
+    in-out property <string> status-tag: "OPENING";
+    in-out property <string> overlay-title: "启动中";
+    in-out property <string> overlay-sub: "OPENING DEVICE...";
+    in-out property <bool> is-fullscreen: false;
+
+    callback toggle-fullscreen();
+    callback exit-fullscreen();
+
+    FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(event) => {
+            if (event.text == Key.F11) {
+                root.toggle-fullscreen();
+                return accept;
+            }
+            if (event.text == Key.Escape && root.is-fullscreen) {
+                root.exit-fullscreen();
+                return accept;
+            }
+            return reject;
+        }
+
+        if (root.has-frame && !root.no-signal): Image {
+            width: 100%;
+            height: 100%;
+            source: root.frame;
+            image-fit: contain;
+        }
+
+        // B-style Signal Monitor placeholder (No-Signal / Opening / Reconnecting)
+        if (!root.has-frame || root.no-signal): Rectangle {
+            width: 100%;
+            height: 100%;
+            background: #050607;
+
+            Text {
+                x: 16px;
+                y: 12px;
+                text: root.channel-label;
+                color: #6F7B80;
+                font-size: 12px;
+                letter-spacing: 1px;
+            }
+
+            Text {
+                x: parent.width - self.width - 16px;
+                y: 12px;
+                text: root.status-tag;
+                color: #FFB020;
+                font-size: 12px;
+                font-weight: 600;
+                letter-spacing: 1.5px;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+
+                Text {
+                    text: root.overlay-title;
+                    color: #FFB020;
+                    font-size: 36px;
+                    font-weight: 600;
+                    letter-spacing: 4px;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: root.overlay-sub;
+                    color: #6F7B80;
+                    font-size: 12px;
+                    letter-spacing: 2px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            double-clicked => {
+                root.toggle-fullscreen();
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "ViewPort";
     preferred-width: 360px;
