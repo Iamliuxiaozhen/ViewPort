@@ -1,4 +1,117 @@
-import { ComboBox, Slider, CheckBox } from "std-widgets.slint";
+import { ComboBox, Palette } from "std-widgets.slint";
+
+component ThemedCheckBox inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked: false;
+    in property <color> text-color;
+    in property <color> border-color-token;
+    in property <color> fill-color;
+    in property <color> check-color;
+    in property <length> box-radius: 2px;
+    callback toggled(bool);
+
+    height: 26px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-width: 1px;
+            border-color: root.checked ? root.check-color : root.border-color-token;
+            border-radius: root.box-radius;
+            background: root.checked ? root.check-color : root.fill-color;
+
+            if (root.checked): Text {
+                text: "✓";
+                color: root.fill-color;
+                font-size: 11px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: root.text-color;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+component ThemedSlider inherits Rectangle {
+    in-out property <float> value: 70.0; // 0..100
+    in property <bool> dark-mode: false;
+    in property <color> track-color;
+    in property <color> active-color;
+    in property <color> thumb-color;
+    callback changed(float);
+
+    height: 24px;
+    background: transparent;
+
+    property <float> ratio: Math.clamp(root.value / 100.0, 0.0, 1.0);
+
+    // Background track
+    Rectangle {
+        x: 0px;
+        y: (parent.height - 2px) / 2;
+        width: parent.width;
+        height: 2px;
+        background: root.track-color;
+    }
+
+    // Active track
+    Rectangle {
+        x: 0px;
+        y: (parent.height - 2px) / 2;
+        width: parent.width * root.ratio;
+        height: 2px;
+        background: root.active-color;
+    }
+
+    // Thumb (Rams circle in Light, Monitor rectangle in Dark)
+    Rectangle {
+        property <length> thumb-w: root.dark-mode ? 10px : 16px;
+        property <length> thumb-h: root.dark-mode ? 18px : 16px;
+        width: thumb-w;
+        height: thumb-h;
+        border-radius: root.dark-mode ? 0px : 8px;
+        background: root.thumb-color;
+        x: Math.clamp(parent.width * root.ratio - thumb-w / 2, 0px, parent.width - thumb-w);
+        y: (parent.height - thumb-h) / 2;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        moved => {
+            if (self.pressed && root.width > 0px) {
+                root.value = Math.clamp((self.mouse-x / root.width) * 100.0, 0.0, 100.0);
+                root.changed(root.value);
+            }
+        }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && root.width > 0px) {
+                root.value = Math.clamp((self.mouse-x / root.width) * 100.0, 0.0, 100.0);
+                root.changed(root.value);
+            }
+        }
+    }
+}
 
 component SegmentedMeter inherits Rectangle {
     in property <float> level: 0.0; // 0.0 .. 1.0
@@ -131,6 +244,11 @@ export component AppWindow inherits Window {
 
     // Theme & visual tokens (Light = A Industrial Rams, Dark = B Signal Monitor)
     in-out property <bool> dark-mode: false;
+
+    public function apply-theme(dark: bool) {
+        root.dark-mode = dark;
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
 
     property <color> bg-panel: dark-mode ? #0E1012 : #E4E2DD;
     property <color> bg-field: dark-mode ? #15191C : #F1EFEA;
@@ -345,10 +463,12 @@ export component AppWindow inherits Window {
                 }
                 HorizontalLayout {
                     spacing: 10px;
-                    Slider {
-                        minimum: 0;
-                        maximum: 100;
+                    ThemedSlider {
                         value <=> root.volume;
+                        dark-mode: root.dark-mode;
+                        track-color: root.c-line;
+                        active-color: root.dark-mode ? #5BFF9A : root.c-ink;
+                        thumb-color: root.dark-mode ? #5BFF9A : root.c-ink;
                         horizontal-stretch: 1;
                         changed(v) => { root.volume-changed(v); }
                     }
@@ -386,10 +506,15 @@ export component AppWindow inherits Window {
             // Secondary row: auto-start + learn no-signal garbage screen
             HorizontalLayout {
                 alignment: space-between;
-                CheckBox {
+                ThemedCheckBox {
                     text: "启动时自动开始";
                     checked <=> root.auto-start;
-                    toggled => { root.auto-start-toggled(root.auto-start); }
+                    text-color: root.c-ink;
+                    border-color-token: root.c-line;
+                    fill-color: root.bg-field;
+                    check-color: root.dark-mode ? #5BFF9A : root.c-ink;
+                    box-radius: root.radius;
+                    toggled(v) => { root.auto-start-toggled(v); }
                 }
                 Rectangle {
                     width: 88px;

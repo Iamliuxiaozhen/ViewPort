@@ -64,7 +64,7 @@ fn main() -> anyhow::Result<()> {
     // Apply initial config to UI
     {
         let c = ctrl.lock().expect("controller lock");
-        ui.set_dark_mode(c.config.theme == ThemeMode::Dark);
+        ui.invoke_apply_theme(c.config.theme == ThemeMode::Dark);
         ui.set_volume((c.config.volume * 100.0) as f32);
         ui.set_muted(c.config.muted);
         ui.set_auto_start(c.config.auto_start);
@@ -150,7 +150,7 @@ fn main() -> anyhow::Result<()> {
             if let Ok(mut c) = ctrl.lock() {
                 let dark = c.toggle_theme() == ThemeMode::Dark;
                 if let Some(ui) = weak.upgrade() {
-                    ui.set_dark_mode(dark);
+                    ui.invoke_apply_theme(dark);
                     sync_state_to_ui(&ui, &c.video_state, dark);
                 }
             }
