@@ -1,9 +1,435 @@
+import { ComboBox, Slider, CheckBox } from "std-widgets.slint";
+
+component SegmentedMeter inherits Rectangle {
+    in property <float> level: 0.0; // 0.0 .. 1.0
+    in property <bool> dark-mode: false;
+    in property <color> inactive-color;
+    in property <color> active-color;
+    in property <color> high-color;
+
+    height: 10px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 2px;
+        for idx in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]: Rectangle {
+            horizontal-stretch: 1;
+            background: (idx / 20.0) < root.level ? (idx >= 16 ? root.high-color : root.active-color) : root.inactive-color;
+            opacity: (idx / 20.0) < root.level ? 1.0 : 0.35;
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "ViewPort";
-    width: 360px;
-    height: 520px;
+    preferred-width: 360px;
+    min-width: 360px;
+    max-width: 420px;
+    preferred-height: 560px;
+    background: root.bg-panel;
 
-    Text {
-        text: "ViewPort";
+    // Theme & visual tokens (Light = A Industrial Rams, Dark = B Signal Monitor)
+    in-out property <bool> dark-mode: false;
+
+    property <color> bg-panel: dark-mode ? #0E1012 : #E4E2DD;
+    property <color> bg-field: dark-mode ? #15191C : #F1EFEA;
+    property <color> c-line:   dark-mode ? #2A2F33 : #9B988F;
+    property <color> c-rule:   dark-mode ? #23282C : #1B1B1A;
+    property <color> c-ink:    dark-mode ? #C9D1D4 : #1B1B1A;
+    property <color> c-mute:   dark-mode ? #6F7B80 : #6A6862;
+    property <color> c-faint:  dark-mode ? #4B565B : #8A877F;
+    property <color> c-ok:     dark-mode ? #5BFF9A : #1B1B1A;
+    property <color> c-warn:   dark-mode ? #FFB020 : #B8740A;
+    property <color> c-err:    dark-mode ? #FF5C4D : #D6321F;
+    property <length> radius:  dark-mode ? 0px : 2px;
+
+    // Models & selections
+    in-out property <[string]> video-devices: [];
+    in-out property <int> selected-video: 0;
+    in-out property <[string]> audio-devices: [];
+    in-out property <int> selected-audio: 0;
+    in-out property <[string]> format-options: [];
+    in-out property <int> selected-format: 0;
+
+    // Controls
+    in-out property <float> volume: 70.0; // 0..100
+    in-out property <bool> muted: false;
+    in-out property <bool> auto-start: false;
+    in-out property <float> audio-level: 0.0;
+
+    // Live state & telemetry (B-style bottom grid)
+    in-out property <bool> is-running: false;
+    in-out property <bool> is-starting: false;
+    in-out property <string> fps-text: "--";
+    in-out property <string> res-text: "--";
+    in-out property <string> state-text: "空闲";
+    in-out property <int> state-tone: 0; // 0=idle, 1=ok, 2=warn, 3=err
+    in-out property <string> status-message: "等待开始";
+
+    // Callbacks
+    callback toggle-stream();
+    callback video-changed(int);
+    callback audio-changed(int);
+    callback format-changed(int);
+    callback volume-changed(float);
+    callback mute-toggled();
+    callback theme-toggled();
+    callback auto-start-toggled(bool);
+    callback refresh-devices();
+    callback learn-no-signal();
+
+    property <color> state-color:
+        state-tone == 1 ? root.c-ok :
+        state-tone == 2 ? root.c-warn :
+        state-tone == 3 ? root.c-err :
+        root.c-mute;
+
+    VerticalLayout {
+        padding: 0px;
+        spacing: 0px;
+
+        // ===== Header =====
+        Rectangle {
+            height: 48px;
+            background: root.bg-panel;
+
+            HorizontalLayout {
+                padding-left: 22px;
+                padding-right: 16px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    Text {
+                        text: root.dark-mode ? "VIEWPORT" : "ViewPort";
+                        color: root.dark-mode ? #5BFF9A : root.c-ink;
+                        font-size: root.dark-mode ? 13px : 17px;
+                        font-weight: 700;
+                        letter-spacing: root.dark-mode ? 2px : 0px;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: "v0.1";
+                        color: root.c-mute;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+
+                    Rectangle {
+                        width: 28px;
+                        height: 26px;
+                        border-width: 1px;
+                        border-color: root.c-line;
+                        border-radius: root.radius;
+                        background: refresh-touch.has-hover ? root.bg-field : transparent;
+
+                        Text {
+                            text: "↻";
+                            color: root.c-ink;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        refresh-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.refresh-devices(); }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 44px;
+                        height: 26px;
+                        border-width: 1px;
+                        border-color: root.c-line;
+                        border-radius: root.radius;
+                        background: theme-touch.has-hover ? root.bg-field : transparent;
+
+                        Text {
+                            text: root.dark-mode ? "浅·A" : "深·B";
+                            color: root.c-ink;
+                            font-size: 11px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        theme-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.theme-toggled(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Header divider
+        Rectangle { height: 1px; background: root.c-rule; }
+
+        // ===== Body controls =====
+        VerticalLayout {
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 14px;
+            padding-bottom: 18px;
+            spacing: 12px;
+            vertical-stretch: 1;
+
+            // Video device
+            VerticalLayout {
+                spacing: 5px;
+                Text {
+                    text: root.dark-mode ? "VIDEO SOURCE" : "视频设备";
+                    color: root.c-mute;
+                    font-size: root.dark-mode ? 10px : 11px;
+                    letter-spacing: root.dark-mode ? 1.5px : 0px;
+                }
+                ComboBox {
+                    model: root.video-devices;
+                    current-index <=> root.selected-video;
+                    height: 34px;
+                    selected => { root.video-changed(root.selected-video); }
+                }
+            }
+
+            // Audio device
+            VerticalLayout {
+                spacing: 5px;
+                Text {
+                    text: root.dark-mode ? "AUDIO SOURCE" : "音频设备";
+                    color: root.c-mute;
+                    font-size: root.dark-mode ? 10px : 11px;
+                    letter-spacing: root.dark-mode ? 1.5px : 0px;
+                }
+                ComboBox {
+                    model: root.audio-devices;
+                    current-index <=> root.selected-audio;
+                    height: 34px;
+                    selected => { root.audio-changed(root.selected-audio); }
+                }
+            }
+
+            // Format selection
+            VerticalLayout {
+                spacing: 5px;
+                Text {
+                    text: root.dark-mode ? "FORMAT" : "格式";
+                    color: root.c-mute;
+                    font-size: root.dark-mode ? 10px : 11px;
+                    letter-spacing: root.dark-mode ? 1.5px : 0px;
+                }
+                ComboBox {
+                    model: root.format-options;
+                    current-index <=> root.selected-format;
+                    height: 34px;
+                    selected => { root.format-changed(root.selected-format); }
+                }
+            }
+
+            // Volume & level meter
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.dark-mode ? "AUDIO LEVEL" : "音量";
+                    color: root.c-mute;
+                    font-size: root.dark-mode ? 10px : 11px;
+                    letter-spacing: root.dark-mode ? 1.5px : 0px;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Slider {
+                        minimum: 0;
+                        maximum: 100;
+                        value <=> root.volume;
+                        horizontal-stretch: 1;
+                        changed(v) => { root.volume-changed(v); }
+                    }
+                    Rectangle {
+                        width: 58px;
+                        height: 28px;
+                        border-width: 1px;
+                        border-color: root.c-rule;
+                        border-radius: root.radius;
+                        background: root.muted ? root.c-ink : transparent;
+
+                        Text {
+                            text: root.muted ? "已静音" : "静音";
+                            color: root.muted ? root.bg-panel : root.c-ink;
+                            font-size: 11px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.mute-toggled(); }
+                        }
+                    }
+                }
+                SegmentedMeter {
+                    level: root.muted ? 0.0 : root.audio-level;
+                    dark-mode: root.dark-mode;
+                    inactive-color: root.c-line;
+                    active-color: root.c-ok;
+                    high-color: root.c-warn;
+                }
+            }
+
+            // Secondary row: auto-start + learn no-signal garbage screen
+            HorizontalLayout {
+                alignment: space-between;
+                CheckBox {
+                    text: "启动时自动开始";
+                    checked <=> root.auto-start;
+                    toggled => { root.auto-start-toggled(root.auto-start); }
+                }
+                Rectangle {
+                    width: 88px;
+                    height: 26px;
+                    border-width: 1px;
+                    border-color: root.c-line;
+                    border-radius: root.radius;
+                    opacity: root.is-running ? 1.0 : 0.45;
+                    background: learn-touch.has-hover && root.is-running ? root.bg-field : transparent;
+
+                    Text {
+                        text: "标记无信号";
+                        color: root.c-mute;
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    learn-touch := TouchArea {
+                        enabled: root.is-running;
+                        mouse-cursor: pointer;
+                        clicked => { root.learn-no-signal(); }
+                    }
+                }
+            }
+
+            // Primary Action Button (Start / Stop)
+            Rectangle {
+                height: 54px;
+                border-radius: root.radius;
+                border-width: root.dark-mode ? 1px : 0px;
+                border-color: root.is-running ? #FFB020 : #5BFF9A;
+                background:
+                    root.dark-mode
+                        ? (go-touch.has-hover ? #15191C : transparent)
+                        : (root.is-running ? #1B1B1A : #D6321F);
+                opacity: root.is-starting ? 0.6 : 1.0;
+
+                Text {
+                    text: root.dark-mode
+                        ? (root.is-running ? "STOP" : "START")
+                        : (root.is-running ? "停止" : "开始");
+                    color:
+                        root.dark-mode
+                            ? (root.is-running ? #FFB020 : #5BFF9A)
+                            : (root.is-running ? #E4E2DD : #FFFFFF);
+                    font-size: root.dark-mode ? 14px : 16px;
+                    font-weight: 600;
+                    letter-spacing: root.dark-mode ? 3px : 1px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                go-touch := TouchArea {
+                    enabled: !root.is-starting;
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-stream(); }
+                }
+            }
+        }
+
+        // ===== B-style Telemetry Bar (FPS / RES / STATE) =====
+        Rectangle { height: 1px; background: root.c-rule; }
+
+        HorizontalLayout {
+            height: 56px;
+            spacing: 0px;
+
+            // FPS
+            Rectangle {
+                horizontal-stretch: 1;
+                background: root.bg-panel;
+                VerticalLayout {
+                    padding-left: 18px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 2px;
+                    Text { text: "FPS"; color: root.c-mute; font-size: 10px; letter-spacing: 1.2px; }
+                    Text { text: root.fps-text; color: root.c-ink; font-size: 15px; font-weight: 500; }
+                }
+            }
+
+            Rectangle { width: 1px; background: root.c-rule; }
+
+            // RES
+            Rectangle {
+                horizontal-stretch: 1;
+                background: root.bg-panel;
+                VerticalLayout {
+                    padding-left: 18px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 2px;
+                    Text { text: "RES"; color: root.c-mute; font-size: 10px; letter-spacing: 1.2px; }
+                    Text { text: root.res-text; color: root.c-ink; font-size: 15px; font-weight: 500; }
+                }
+            }
+
+            Rectangle { width: 1px; background: root.c-rule; }
+
+            // STATE
+            Rectangle {
+                horizontal-stretch: 1;
+                background: root.bg-panel;
+                VerticalLayout {
+                    padding-left: 18px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 2px;
+                    Text { text: "STATE"; color: root.c-mute; font-size: 10px; letter-spacing: 1.2px; }
+                    Text { text: root.state-text; color: root.state-color; font-size: 15px; font-weight: 500; }
+                }
+            }
+        }
+
+        // ===== Footer + Slint Attribution (Royalty-free requirement) =====
+        Rectangle { height: 1px; background: root.c-rule; }
+
+        Rectangle {
+            height: 32px;
+            background: root.bg-panel;
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                alignment: space-between;
+
+                Text {
+                    text: root.status-message;
+                    color: root.c-faint;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: "Made with Slint · MIT";
+                    color: root.c-faint;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                }
+            }
+        }
     }
 }
