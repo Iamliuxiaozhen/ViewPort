@@ -1,4 +1,103 @@
-import { ComboBox, Palette } from "std-widgets.slint";
+import { Palette } from "std-widgets.slint";
+
+component ThemedComboBox inherits Rectangle {
+    in property <[string]> model: [];
+    in-out property <int> current-index: 0;
+    in property <color> text-color;
+    in property <color> muted-color;
+    in property <color> fill-color;
+    in property <color> hover-color;
+    in property <color> border-color-token;
+    in property <length> box-radius: 2px;
+    callback selected(int);
+
+    height: 34px;
+    border-width: 1px;
+    border-color: root.border-color-token;
+    border-radius: root.box-radius;
+    background: box-touch.has-hover ? root.hover-color : root.fill-color;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+
+        Text {
+            text: root.model.length > 0 && root.current-index >= 0 && root.current-index < root.model.length
+                ? root.model[root.current-index]
+                : "";
+            color: root.text-color;
+            font-size: 12.5px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        Text {
+            text: "▾";
+            color: root.muted-color;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+
+    box-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if (root.model.length > 0) {
+                popup.show();
+            }
+        }
+    }
+
+    popup := PopupWindow {
+        x: 0px;
+        y: root.height + 2px;
+        width: root.width;
+
+        Rectangle {
+            width: root.width;
+            background: root.fill-color;
+            border-width: 1px;
+            border-color: root.border-color-token;
+            border-radius: root.box-radius;
+
+            VerticalLayout {
+                padding: 2px;
+                spacing: 0px;
+
+                for item[idx] in root.model: Rectangle {
+                    height: 30px;
+                    background: idx == root.current-index || item-touch.has-hover
+                        ? root.hover-color
+                        : transparent;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        Text {
+                            text: item;
+                            color: root.text-color;
+                            font-size: 12px;
+                            font-weight: idx == root.current-index ? 600 : 400;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    item-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.current-index = idx;
+                            root.selected(idx);
+                            popup.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 component ThemedCheckBox inherits Rectangle {
     in property <string> text;
@@ -410,11 +509,16 @@ export component AppWindow inherits Window {
                     font-size: root.dark-mode ? 10px : 11px;
                     letter-spacing: root.dark-mode ? 1.5px : 0px;
                 }
-                ComboBox {
+                ThemedComboBox {
                     model: root.video-devices;
                     current-index <=> root.selected-video;
-                    height: 34px;
-                    selected => { root.video-changed(root.selected-video); }
+                    text-color: root.c-ink;
+                    muted-color: root.c-mute;
+                    fill-color: root.bg-field;
+                    hover-color: root.bg-panel;
+                    border-color-token: root.c-line;
+                    box-radius: root.radius;
+                    selected(i) => { root.video-changed(i); }
                 }
             }
 
@@ -427,11 +531,16 @@ export component AppWindow inherits Window {
                     font-size: root.dark-mode ? 10px : 11px;
                     letter-spacing: root.dark-mode ? 1.5px : 0px;
                 }
-                ComboBox {
+                ThemedComboBox {
                     model: root.audio-devices;
                     current-index <=> root.selected-audio;
-                    height: 34px;
-                    selected => { root.audio-changed(root.selected-audio); }
+                    text-color: root.c-ink;
+                    muted-color: root.c-mute;
+                    fill-color: root.bg-field;
+                    hover-color: root.bg-panel;
+                    border-color-token: root.c-line;
+                    box-radius: root.radius;
+                    selected(i) => { root.audio-changed(i); }
                 }
             }
 
@@ -444,11 +553,16 @@ export component AppWindow inherits Window {
                     font-size: root.dark-mode ? 10px : 11px;
                     letter-spacing: root.dark-mode ? 1.5px : 0px;
                 }
-                ComboBox {
+                ThemedComboBox {
                     model: root.format-options;
                     current-index <=> root.selected-format;
-                    height: 34px;
-                    selected => { root.format-changed(root.selected-format); }
+                    text-color: root.c-ink;
+                    muted-color: root.c-mute;
+                    fill-color: root.bg-field;
+                    hover-color: root.bg-panel;
+                    border-color-token: root.c-line;
+                    box-radius: root.radius;
+                    selected(i) => { root.format-changed(i); }
                 }
             }
 
