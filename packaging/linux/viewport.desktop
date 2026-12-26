@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ViewPort
+Comment=Low-latency HDMI capture card viewer
+Exec=viewport-app
+Icon=viewport
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=HDMI;Capture;V4L2;GStreamer;Video;
+StartupWMClass=viewport-app
