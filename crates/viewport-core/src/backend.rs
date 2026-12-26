@@ -72,7 +72,7 @@ pub enum BackendError {
     ChannelClosed,
 }
 
-pub trait Backend: Send {
+pub trait Backend: Send + Sync {
     fn send(&self, cmd: Command) -> Result<(), BackendError>;
     fn events(&self) -> Receiver<Event>;
 }
