@@ -24,6 +24,13 @@ sudo apt install \
 cargo run -p viewport-app
 ```
 
+## Release Packaging
+Pushing a version tag (`v*`) or triggering the **Release** GitHub Actions workflow manually builds Linux `x86_64` artifacts (`.AppImage`, `.tar.gz`, `SHA256SUMS.txt`) and publishes a **Draft GitHub Release**:
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
 ## License
 MIT License — see [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
