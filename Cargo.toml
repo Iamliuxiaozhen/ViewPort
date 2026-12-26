@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/viewport-core",
+    "crates/viewport-gst",
+    "crates/viewport-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Oliver Lin <oliver@liuxiaozhen.dev>"]
+repository = "https://github.com/OliverLin/ViewPort"
+rust-version = "1.80"
+
+[workspace.dependencies]
+anyhow = "1"
+crossbeam-channel = "0.5"
+directories = "6"
+gstreamer = "0.23"
+gstreamer-app = "0.23"
+gstreamer-audio = "0.23"
+gstreamer-video = "0.23"
+serde = { version = "1", features = ["derive"] }
+slint = "1.9"
+slint-build = "1.9"
+thiserror = "2"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+viewport-core = { path = "crates/viewport-core" }
+viewport-gst = { path = "crates/viewport-gst" }
