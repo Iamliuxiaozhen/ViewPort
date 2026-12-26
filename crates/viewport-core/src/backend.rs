@@ -26,6 +26,14 @@ impl Default for StreamConfig {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct VideoFrame {
+    pub width: u32,
+    pub height: u32,
+    /// Tightly packed RGB8 pixels (`width * height * 3` bytes).
+    pub rgb: Vec<u8>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct StreamStats {
     pub fps: f64,
@@ -56,6 +64,7 @@ pub enum Event {
         state: StreamState,
     },
     Stats(StreamStats),
+    FrameReady,
     FingerprintLearned(u64),
     Error(String),
 }
@@ -75,4 +84,5 @@ pub enum BackendError {
 pub trait Backend: Send + Sync {
     fn send(&self, cmd: Command) -> Result<(), BackendError>;
     fn events(&self) -> Receiver<Event>;
+    fn take_latest_frame(&self) -> Option<VideoFrame>;
 }
