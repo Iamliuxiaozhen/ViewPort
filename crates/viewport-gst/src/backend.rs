@@ -6,17 +6,20 @@ use crossbeam_channel::{unbounded, Receiver, Sender};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 use viewport_core::{
     select_best_format, Backend, BackendError, Command, Event, SignalAnalyzer, SignalConfig,
     SignalStatus, StreamConfig, StreamKind, StreamState, StreamStateMachine, StreamStats,
+    VideoFrame,
 };
 
 pub struct GstBackend {
     cmd_tx: Sender<Command>,
     event_rx: Receiver<Event>,
+    latest_frame: Arc<Mutex<Option<VideoFrame>>>,
 }
 
 impl GstBackend {
@@ -25,16 +28,22 @@ impl GstBackend {
 
         let (cmd_tx, cmd_rx) = unbounded();
         let (event_tx, event_rx) = unbounded();
+        let latest_frame = Arc::new(Mutex::new(None));
+        let worker_frame = Arc::clone(&latest_frame);
 
         thread::Builder::new()
             .name("viewport-gst-worker".into())
             .spawn(move || {
-                let mut worker = Worker::new(cmd_rx, event_tx);
+                let mut worker = Worker::new(cmd_rx, event_tx, worker_frame);
                 worker.run();
             })
             .map_err(|e| BackendError::Init(format!("spawn worker thread: {e}")))?;
 
-        Ok(Self { cmd_tx, event_rx })
+        Ok(Self {
+            cmd_tx,
+            event_rx,
+            latest_frame,
+        })
     }
 }
 
@@ -48,11 +57,16 @@ impl Backend for GstBackend {
     fn events(&self) -> Receiver<Event> {
         self.event_rx.clone()
     }
+
+    fn take_latest_frame(&self) -> Option<VideoFrame> {
+        self.latest_frame.lock().ok().and_then(|mut f| f.take())
+    }
 }
 
 struct Worker {
     cmd_rx: Receiver<Command>,
     event_tx: Sender<Event>,
+    latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     monitor: Option<gst::DeviceMonitor>,
     devices: DeviceSnapshot,
     active_config: Option<StreamConfig>,
@@ -68,7 +82,11 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(cmd_rx: Receiver<Command>, event_tx: Sender<Event>) -> Self {
+    fn new(
+        cmd_rx: Receiver<Command>,
+        event_tx: Sender<Event>,
+        latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+    ) -> Self {
         let monitor = match devices::create_device_monitor() {
             Ok(m) => Some(m),
             Err(e) => {
@@ -93,6 +111,7 @@ impl Worker {
         Self {
             cmd_rx,
             event_tx,
+            latest_frame,
             monitor,
             devices: snapshot,
             active_config: None,
@@ -223,7 +242,14 @@ impl Worker {
         };
         let analyzer = SignalAnalyzer::new(sig_cfg);
 
-        match VideoPipeline::build(&dev.path, format, analyzer, false) {
+        match VideoPipeline::build(
+            &dev.path,
+            format,
+            analyzer,
+            Arc::clone(&self.latest_frame),
+            self.event_tx.clone(),
+            false,
+        ) {
             Ok(vp) => {
                 if let Err(e) = vp.start() {
                     warn!("video pipeline start failed: {e}");
@@ -449,14 +475,12 @@ impl Worker {
                 self.last_signal_status = current_status;
                 match current_status {
                     SignalStatus::NoSignal(reason) => {
-                        info!("Video entered NoSignal ({reason:?}), switching to placeholder");
-                        vp.set_no_signal(true);
+                        info!("Video entered NoSignal ({reason:?})");
                         let st = self.video_sm.mark_no_signal();
                         self.emit_state(StreamKind::Video, st);
                     }
                     SignalStatus::HasSignal => {
-                        info!("Video signal recovered, switching back to live feed");
-                        vp.set_no_signal(false);
+                        info!("Video signal recovered");
                         let st = self.video_sm.mark_playing();
                         self.emit_state(StreamKind::Video, st);
                     }

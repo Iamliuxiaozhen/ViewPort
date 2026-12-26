@@ -6,7 +6,7 @@ pub mod device;
 pub mod signal;
 pub mod state;
 
-pub use backend::{Backend, BackendError, Command, Event, StreamConfig, StreamStats};
+pub use backend::{Backend, BackendError, Command, Event, StreamConfig, StreamStats, VideoFrame};
 pub use config::{
     default_config_path, load_config, load_config_from, save_config, save_config_to, AppConfig,
     ConfigError, ThemeMode,

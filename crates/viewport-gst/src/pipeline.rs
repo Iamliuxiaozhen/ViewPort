@@ -1,13 +1,17 @@
-//! Independent low-latency GStreamer video and audio pipelines.
+//! Independent low-latency GStreamer video (appsink RGB) and audio pipelines.
 
 use crate::platform;
+use crossbeam_channel::Sender;
 use gstreamer as gst;
 use gstreamer::prelude::*;
+use gstreamer_app as gst_app;
+use gstreamer_video as gst_video;
+use gstreamer_video::prelude::*;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use viewport_core::{FormatCap, PixelFormat, SignalAnalyzer, SignalStatus};
+use viewport_core::{Event, FormatCap, PixelFormat, SignalAnalyzer, SignalStatus, VideoFrame};
 
-/// Sliding-window FPS counter updated from the video pad probe.
+/// Sliding-window FPS counter updated from the video appsink callback.
 #[derive(Debug)]
 pub struct FpsCounter {
     window_start: Instant,
@@ -41,19 +45,10 @@ impl FpsCounter {
     pub fn fps(&self) -> f64 {
         self.current_fps
     }
-
-    pub fn reset(&mut self) {
-        self.window_start = Instant::now();
-        self.frames_in_window = 0;
-        self.current_fps = 0.0;
-    }
 }
 
 pub struct VideoPipeline {
     pub pipeline: gst::Pipeline,
-    selector: gst::Element,
-    live_pad: gst::Pad,
-    nosig_pad: gst::Pad,
     pub format: FormatCap,
     pub fps_counter: Arc<Mutex<FpsCounter>>,
     pub signal_analyzer: Arc<Mutex<SignalAnalyzer>>,
@@ -64,12 +59,13 @@ impl VideoPipeline {
         device_path: &str,
         format: FormatCap,
         analyzer: SignalAnalyzer,
+        latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+        event_tx: Sender<Event>,
         use_test_elements: bool,
     ) -> Result<Self, String> {
         let pe = platform::elements();
         let pipeline = gst::Pipeline::with_name("viewport-video");
 
-        // --- Live branch ---
         let src = if use_test_elements {
             gst::ElementFactory::make("videotestsrc")
                 .name("video-src")
@@ -118,170 +114,112 @@ impl VideoPipeline {
             None
         };
 
-        let conv_live = gst::ElementFactory::make("videoconvert")
-            .name("conv-live")
+        let conv = gst::ElementFactory::make("videoconvert")
+            .name("video-conv")
             .build()
             .map_err(|e| format!("videoconvert: {e}"))?;
 
-        let probe_node = gst::ElementFactory::make("identity")
-            .name("signal-probe")
+        let q = gst::ElementFactory::make("queue")
+            .name("video-queue")
+            .property_from_str("leaky", "downstream")
+            .property("max-size-buffers", 1u32)
+            .property("max-size-bytes", 0u32)
+            .property("max-size-time", 0u64)
             .build()
-            .map_err(|e| format!("identity: {e}"))?;
+            .map_err(|e| format!("video queue: {e}"))?;
 
-        let q_live = make_leaky_video_queue("q-live")?;
+        let rgb_caps = gst_video::VideoCapsBuilder::new()
+            .format(gst_video::VideoFormat::Rgb)
+            .build();
 
-        // --- No-Signal placeholder branch (B-style dark monitor) ---
-        let nosig_src = gst::ElementFactory::make("videotestsrc")
-            .name("nosig-src")
-            .property_from_str("pattern", "black")
-            .property("is-live", true)
-            .build()
-            .map_err(|e| format!("nosig videotestsrc: {e}"))?;
-        let nosig_caps = "video/x-raw,width=1280,height=720,framerate=15/1"
-            .parse::<gst::Caps>()
-            .map_err(|e| format!("nosig caps: {e}"))?;
-        let nosig_filter = gst::ElementFactory::make("capsfilter")
-            .name("nosig-caps")
-            .property("caps", &nosig_caps)
-            .build()
-            .map_err(|e| format!("nosig capsfilter: {e}"))?;
-        let textoverlay = gst::ElementFactory::make("textoverlay")
-            .name("nosig-text")
-            .property("text", "NO SIGNAL\nWAITING FOR INPUT...")
-            .property("font-desc", "Monospace Bold 32")
-            .property("color", 0xFFFF_B020u32)
-            .property("shaded-background", false)
-            .property_from_str("halignment", "center")
-            .property_from_str("valignment", "center")
-            .build()
-            .ok();
-        let conv_nosig = gst::ElementFactory::make("videoconvert")
-            .name("conv-nosig")
-            .build()
-            .map_err(|e| format!("conv-nosig: {e}"))?;
-        let q_nosig = make_leaky_video_queue("q-nosig")?;
+        let appsink = gst_app::AppSink::builder()
+            .name("video-sink")
+            .caps(&rgb_caps)
+            .drop(true)
+            .max_buffers(1)
+            .sync(false)
+            .build();
 
-        // --- Selector + output sink ---
-        let selector = gst::ElementFactory::make("input-selector")
-            .name("video-selector")
-            .build()
-            .map_err(|e| format!("input-selector: {e}"))?;
-        let conv_out = gst::ElementFactory::make("videoconvert")
-            .name("conv-out")
-            .build()
-            .map_err(|e| format!("conv-out: {e}"))?;
-        let q_out = make_leaky_video_queue("q-out")?;
-        let sink = if use_test_elements {
-            gst::ElementFactory::make("fakesink")
-                .name("video-sink")
-                .property("sync", false)
-                .build()
-                .map_err(|e| format!("fakesink: {e}"))?
-        } else {
-            let s = platform::make_first_available(pe.video_sinks, "video-sink")?;
-            if s.find_property("sync").is_some() {
-                s.set_property("sync", false);
-            }
-            s
-        };
+        let sink_el: gst::Element = appsink.clone().upcast();
 
-        // Add all elements to pipeline
-        let mut elements: Vec<&gst::Element> = vec![
-            &src,
-            &capsfilter,
-            &conv_live,
-            &probe_node,
-            &q_live,
-            &nosig_src,
-            &nosig_filter,
-            &conv_nosig,
-            &q_nosig,
-            &selector,
-            &conv_out,
-            &q_out,
-            &sink,
-        ];
+        let mut elements: Vec<&gst::Element> = vec![&src, &capsfilter, &conv, &q, &sink_el];
         if let Some(ref dec) = decoder {
             elements.push(dec);
-        }
-        if let Some(ref ov) = textoverlay {
-            elements.push(ov);
         }
         pipeline
             .add_many(&elements)
             .map_err(|e| format!("add video elements: {e}"))?;
 
-        // Link live branch
         if let Some(ref dec) = decoder {
-            gst::Element::link_many([&src, &capsfilter, dec, &conv_live, &probe_node, &q_live])
-                .map_err(|e| format!("link live MJPEG branch: {e}"))?;
+            gst::Element::link_many([&src, &capsfilter, dec, &conv, &q, &sink_el])
+                .map_err(|e| format!("link MJPEG video pipeline: {e}"))?;
         } else {
-            gst::Element::link_many([&src, &capsfilter, &conv_live, &probe_node, &q_live])
-                .map_err(|e| format!("link live raw branch: {e}"))?;
+            gst::Element::link_many([&src, &capsfilter, &conv, &q, &sink_el])
+                .map_err(|e| format!("link raw video pipeline: {e}"))?;
         }
 
-        // Link no-signal branch
-        if let Some(ref ov) = textoverlay {
-            gst::Element::link_many([&nosig_src, &nosig_filter, ov, &conv_nosig, &q_nosig])
-                .map_err(|e| format!("link nosig branch with overlay: {e}"))?;
-        } else {
-            gst::Element::link_many([&nosig_src, &nosig_filter, &conv_nosig, &q_nosig])
-                .map_err(|e| format!("link nosig branch: {e}"))?;
-        }
-
-        // Link both branches into input-selector
-        let live_pad = selector
-            .request_pad_simple("sink_%u")
-            .ok_or_else(|| "failed to request selector live pad".to_string())?;
-        let nosig_pad = selector
-            .request_pad_simple("sink_%u")
-            .ok_or_else(|| "failed to request selector nosig pad".to_string())?;
-
-        q_live
-            .static_pad("src")
-            .ok_or_else(|| "q_live has no src pad".to_string())?
-            .link(&live_pad)
-            .map_err(|e| format!("link q_live -> selector: {e}"))?;
-        q_nosig
-            .static_pad("src")
-            .ok_or_else(|| "q_nosig has no src pad".to_string())?
-            .link(&nosig_pad)
-            .map_err(|e| format!("link q_nosig -> selector: {e}"))?;
-
-        selector.set_property("active-pad", &live_pad);
-
-        // Link output branch
-        gst::Element::link_many([&selector, &conv_out, &q_out, &sink])
-            .map_err(|e| format!("link video output branch: {e}"))?;
-
-        // Attach pad probe for FPS and multi-layer No-Signal analysis
         let fps_counter = Arc::new(Mutex::new(FpsCounter::default()));
         let signal_analyzer = Arc::new(Mutex::new(analyzer));
         let fps_clone = Arc::clone(&fps_counter);
         let sig_clone = Arc::clone(&signal_analyzer);
 
-        if let Some(pad) = probe_node.static_pad("src") {
-            pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
-                let now = Instant::now();
-                if let Ok(mut fps) = fps_clone.lock() {
-                    fps.tick(now);
-                }
-                if let Some(gst::PadProbeData::Buffer(ref buffer)) = info.data {
-                    if let Ok(map) = buffer.map_readable() {
-                        if let Ok(mut sa) = sig_clone.lock() {
-                            sa.observe_frame(map.as_slice(), now, false);
+        appsink.set_callbacks(
+            gst_app::AppSinkCallbacks::builder()
+                .new_sample(move |sink| {
+                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                    let caps = sample.caps().ok_or(gst::FlowError::NotNegotiated)?;
+                    let info = gst_video::VideoInfo::from_caps(caps)
+                        .map_err(|_| gst::FlowError::NotNegotiated)?;
+                    let buffer = sample.buffer().ok_or(gst::FlowError::Error)?;
+                    let vframe = gst_video::VideoFrameRef::from_buffer_ref_readable(buffer, &info)
+                        .map_err(|_| gst::FlowError::Error)?;
+
+                    let width = vframe.width();
+                    let height = vframe.height();
+                    let stride = vframe.plane_stride()[0] as usize;
+                    let data = vframe.plane_data(0).map_err(|_| gst::FlowError::Error)?;
+
+                    let now = Instant::now();
+                    if let Ok(mut fps) = fps_clone.lock() {
+                        fps.tick(now);
+                    }
+
+                    let is_has_signal = if let Ok(mut sa) = sig_clone.lock() {
+                        sa.observe_frame(data, now, false);
+                        sa.status() == SignalStatus::HasSignal
+                    } else {
+                        true
+                    };
+
+                    if is_has_signal {
+                        let row_bytes = (width as usize) * 3;
+                        let rgb = if stride == row_bytes {
+                            data[..row_bytes * (height as usize)].to_vec()
+                        } else {
+                            let mut packed = Vec::with_capacity(row_bytes * (height as usize));
+                            for y in 0..(height as usize) {
+                                let start = y * stride;
+                                packed.extend_from_slice(&data[start..start + row_bytes]);
+                            }
+                            packed
+                        };
+
+                        if let Ok(mut slot) = latest_frame.lock() {
+                            let was_empty = slot.is_none();
+                            *slot = Some(VideoFrame { width, height, rgb });
+                            if was_empty {
+                                let _ = event_tx.send(Event::FrameReady);
+                            }
                         }
                     }
-                }
-                gst::PadProbeReturn::Ok
-            });
-        }
+
+                    Ok(gst::FlowSuccess::Ok)
+                })
+                .build(),
+        );
 
         Ok(Self {
             pipeline,
-            selector,
-            live_pad,
-            nosig_pad,
             format,
             fps_counter,
             signal_analyzer,
@@ -297,15 +235,6 @@ impl VideoPipeline {
 
     pub fn stop(&self) {
         let _ = self.pipeline.set_state(gst::State::Null);
-    }
-
-    pub fn set_no_signal(&self, no_signal: bool) {
-        let target = if no_signal {
-            &self.nosig_pad
-        } else {
-            &self.live_pad
-        };
-        self.selector.set_property("active-pad", target);
     }
 
     pub fn signal_status(&self) -> SignalStatus {
@@ -436,17 +365,6 @@ impl AudioPipeline {
     }
 }
 
-fn make_leaky_video_queue(name: &str) -> Result<gst::Element, String> {
-    gst::ElementFactory::make("queue")
-        .name(name)
-        .property_from_str("leaky", "downstream")
-        .property("max-size-buffers", 1u32)
-        .property("max-size-bytes", 0u32)
-        .property("max-size-time", 0u64)
-        .build()
-        .map_err(|e| format!("queue {name}: {e}"))
-}
-
 fn build_video_caps_string(format: &FormatCap) -> String {
     let fps_num = format.fps_num.max(1);
     let fps_den = format.fps_den.max(1);
@@ -477,17 +395,23 @@ fn build_video_caps_string(format: &FormatCap) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossbeam_channel::unbounded;
     use std::time::Duration;
     use viewport_core::SignalConfig;
 
     #[test]
-    fn headless_test_video_and_audio_pipelines_run() {
+    fn headless_appsink_delivers_rgb_frames_and_audio_runs() {
         gst::init().expect("gst::init should succeed");
+
+        let latest_frame = Arc::new(Mutex::new(None));
+        let (tx, rx) = unbounded();
 
         let video = VideoPipeline::build(
             "",
             FormatCap::new(PixelFormat::Rgb, 320, 240, 30),
             SignalAnalyzer::new(SignalConfig::default()),
+            Arc::clone(&latest_frame),
+            tx,
             true,
         )
         .expect("test video pipeline should build");
@@ -498,12 +422,19 @@ mod tests {
         video.start().expect("video start");
         audio.start().expect("audio start");
 
-        std::thread::sleep(Duration::from_millis(250));
+        let event = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("should receive FrameReady event");
+        assert!(matches!(event, Event::FrameReady));
 
-        // Verify switching to No-Signal placeholder works smoothly without errors
-        video.set_no_signal(true);
-        std::thread::sleep(Duration::from_millis(100));
-        video.set_no_signal(false);
+        let frame = latest_frame
+            .lock()
+            .expect("lock")
+            .take()
+            .expect("latest frame should be populated");
+        assert_eq!(frame.width, 320);
+        assert_eq!(frame.height, 240);
+        assert_eq!(frame.rgb.len(), 320 * 240 * 3);
 
         audio.set_volume(0.8);
         audio.set_mute(true);
